@@ -10,7 +10,7 @@
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 6000);
     try {
-      const r = await fetch(SYNC_URL, { cache: "no-store", signal: controller.signal });
+      const r = await HubAuth.authFetch(SYNC_URL, { cache: "no-store", signal: controller.signal });
       if (!r.ok) throw new Error(`Cloud ${r.status}`);
       return await r.json();
     } finally {
@@ -26,7 +26,7 @@
         const controller = new AbortController();
         const timeout = setTimeout(() => controller.abort(), 6000);
         try {
-          await fetch(SYNC_URL, {
+          await HubAuth.authFetch(SYNC_URL, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ projects: state.projects.filter(project => !RETIRED_PROJECT_IDS.has(project.id)) }),
@@ -165,7 +165,7 @@
       } else {
         if (window.HubDeletedProjects) window.HubDeletedProjects.removeDeletedFromState();
         cloudReady = true;
-        await fetch(SYNC_URL, {
+        await HubAuth.authFetch(SYNC_URL, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ projects: state.projects })

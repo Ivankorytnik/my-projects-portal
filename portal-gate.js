@@ -1,87 +1,81 @@
+// Email one-time-code sign-in (replaces the old client-side PIN gate). Server-side verification by Supabase Auth.
 (() => {
-  const PORTAL_PASSWORD_HASH = "0d44baa21856cc5827973d1cb6f62d00070b877de0f544adc1579fc24a0c3b6b";
-  const SESSION_KEY = "korytnikHubPortalUnlocked";
-  const PASSWORD_LENGTH = 6;
-
-  async function sha256(value) {
-    const bytes = new TextEncoder().encode(value);
-    const digest = await crypto.subtle.digest("SHA-256", bytes);
-    return Array.from(new Uint8Array(digest))
-      .map(byte => byte.toString(16).padStart(2, "0"))
-      .join("");
-  }
-
-  function unlockPortal(gate) {
-    sessionStorage.setItem(SESSION_KEY, "1");
+  function unlock(gate) {
     document.body.classList.remove("portal-locked");
     gate?.remove();
+    addSignOut();
+  }
+
+  function addSignOut() {
+    if (document.getElementById("portalSignOut")) return;
+    const b = document.createElement("button");
+    b.id = "portalSignOut"; b.type = "button"; b.textContent = "Выйти";
+    b.style.cssText = "position:fixed;right:12px;bottom:12px;z-index:9000;padding:6px 12px;border-radius:999px;border:1px solid rgba(128,128,128,.4);background:rgba(255,255,255,.85);font:12px Arial,sans-serif;cursor:pointer";
+    b.addEventListener("click", async () => { await HubAuth.signOut(); location.reload(); });
+    document.body.appendChild(b);
   }
 
   function createGate() {
+    document.body.classList.add("portal-locked");
     const gate = document.createElement("div");
     gate.className = "portal-gate";
     gate.innerHTML = `
-      <div class="portal-gate-card" role="dialog" aria-modal="true" aria-labelledby="portalGateTitle">
+      <form class="portal-gate-card" role="dialog" aria-modal="true" aria-labelledby="portalGateTitle" novalidate>
         <div class="portal-gate-mark">KH<span>.</span></div>
         <p class="portal-gate-kicker">KORYTNIK HUB</p>
         <h1 id="portalGateTitle">Вход в портал</h1>
-        <p class="portal-gate-note">Введите пароль. При совпадении вход выполнится автоматически.</p>
-        <label class="portal-gate-label" for="portalGateInput">ПАРОЛЬ</label>
-        <input id="portalGateInput" class="portal-gate-input" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="off" aria-label="Пароль для входа в Korytnik Hub" />
+        <p class="portal-gate-note" id="portalGateNote">Введите email. Мы отправим одноразовый код.</p>
+        <label class="portal-gate-label" for="portalGateEmail">EMAIL</label>
+        <input id="portalGateEmail" class="portal-gate-input" type="email" autocomplete="username" aria-label="Email" />
+        <label class="portal-gate-label" for="portalGateCode" id="portalGateCodeLabel" style="display:none">КОД ИЗ ПИСЬМА</label>
+        <input id="portalGateCode" class="portal-gate-input" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="10" aria-label="Код из письма" style="display:none" />
+        <button type="submit" id="portalGateBtn" class="portal-gate-input">Получить код</button>
         <div id="portalGateError" class="portal-gate-error" role="status"></div>
-      </div>`;
-
+      </form>`;
     document.body.appendChild(gate);
 
-    const input = gate.querySelector("#portalGateInput");
+    const form = gate.querySelector("form");
+    const email = gate.querySelector("#portalGateEmail");
+    const code = gate.querySelector("#portalGateCode");
+    const codeLabel = gate.querySelector("#portalGateCodeLabel");
+    const btn = gate.querySelector("#portalGateBtn");
     const error = gate.querySelector("#portalGateError");
-    let checking = false;
+    const note = gate.querySelector("#portalGateNote");
+    let step = 1, busy = false;
 
-    async function checkPassword() {
-      if (checking) return;
-      const value = input.value.replace(/\D/g, "").slice(0, PASSWORD_LENGTH);
-      if (input.value !== value) input.value = value;
-
-      error.textContent = "";
-      input.classList.remove("error");
-
-      if (value.length < PASSWORD_LENGTH) return;
-
-      checking = true;
+    form.addEventListener("submit", async ev => {
+      ev.preventDefault();
+      if (busy) return;
+      busy = true; btn.disabled = true; error.textContent = "";
       try {
-        const hash = await sha256(value);
-        if (hash === PORTAL_PASSWORD_HASH) {
-          unlockPortal(gate);
-          return;
+        if (step === 1) {
+          const r = await HubAuth.requestOtp(email.value);
+          if (r.status === 429) error.textContent = "Слишком часто. Подождите минуту.";
+          else if (!r.ok) error.textContent = "Не удалось отправить код. Попробуйте позже.";
+          else {
+            step = 2; email.readOnly = true; code.style.display = ""; codeLabel.style.display = ""; code.focus();
+            btn.textContent = "Войти";
+            note.textContent = "Если адрес разрешён, код отправлен. Введите его.";
+          }
+        } else {
+          const r = await HubAuth.verifyOtp(email.value, code.value);
+          code.value = "";
+          if (r.ok) { location.reload(); return; }
+          error.textContent = r.status === 429 ? "Слишком много попыток. Подождите." : "Неверный или просроченный код";
         }
-
-        input.value = "";
-        input.classList.add("error");
-        error.textContent = "Неверный пароль";
-        input.focus();
-      } catch (err) {
-        console.error("Portal gate error", err);
-        error.textContent = "Не удалось проверить пароль. Обновите страницу.";
-      } finally {
-        checking = false;
-      }
-    }
-
-    input.addEventListener("input", checkPassword);
-    requestAnimationFrame(() => input.focus());
+      } finally { busy = false; btn.disabled = false; }
+    });
+    requestAnimationFrame(() => email.focus());
   }
 
   function start() {
-    if (sessionStorage.getItem(SESSION_KEY) === "1") {
-      document.body.classList.remove("portal-locked");
-      return;
-    }
-    createGate();
+    if (HubAuth.isSignedIn()) { unlock(null); }
+    else createGate();
+    window.addEventListener("hub-auth-required", () => {
+      if (!HubAuth.isSignedIn() && !document.querySelector(".portal-gate")) createGate();
+    });
   }
 
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", start, { once: true });
-  } else {
-    start();
-  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start, { once: true });
+  else start();
 })();
