@@ -61,6 +61,9 @@ with sync_playwright() as p:
     assert page.locator('a[href="./live-translate.html"]').count() == 1
     page.locator('a[href="./live-translate.html"]').click()
     page.wait_for_url("**/live-translate.html")
+    assert page.locator(".sl-nav a").count() == 3
+    assert page.locator("#livePopout").evaluate("(el) => getComputedStyle(el).backgroundColor") == "rgb(255, 255, 255)"
+    assert page.locator("#liveStop").evaluate("(el) => getComputedStyle(el).color") == "rgb(104, 120, 139)"
     assert page.locator("#liveStart").is_disabled()
     page.locator("#livePrepare").click()
     page.wait_for_function("!document.querySelector('#liveStart').disabled", timeout=10000)
@@ -69,6 +72,10 @@ with sync_playwright() as p:
     page.locator("#liveStart").click()
     page.wait_for_function("!document.querySelector('#liveStop').disabled", timeout=10000)
     assert page.locator("#liveStop").is_enabled()
+    page.wait_for_function("document.querySelector('[data-status=translate] .sl-value').textContent === 'Перевод идёт'")
+    assert page.locator('[data-status=record] .sl-value').inner_text() == 'Не ведётся'
+    assert page.locator('[data-status=record] small').inner_text() == 'Медиа не сохраняются'
+    assert page.locator('.sl-nav a[href="./"]').get_attribute('aria-disabled') == 'true' 
     page.wait_for_function("document.querySelector('#liveLog').children.length > 0", timeout=15000)
     assert "Мы обсуждаем поставки" in page.locator("#liveRu").inner_text()
     assert page.locator("#liveTxt").is_enabled()
